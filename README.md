@@ -1,4 +1,5 @@
 # Fundamentos para Desarrollo de Videojuegos 2026-2027
+Jonathan Suarez
 
 Semanas 1-9: C++17 + SDL2 (sin motor). Semanas 10-16: Godot 4 + GDScript.
 
