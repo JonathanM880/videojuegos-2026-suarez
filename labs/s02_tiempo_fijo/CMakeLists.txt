@@ -1,0 +1,3 @@
+add_executable(s02_tiempo_fijo main.cpp)
+target_link_libraries(s02_tiempo_fijo PRIVATE mini)
+course_warnings(s02_tiempo_fijo)
