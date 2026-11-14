@@ -1,0 +1,4 @@
+add_executable(s04_entrada_vectores main.cpp)
+target_link_libraries(s04_entrada_vectores PRIVATE mini course_sdl)
+course_warnings(s04_entrada_vectores)
+file(COPY sprite_sheet_movimiento.bmp DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
