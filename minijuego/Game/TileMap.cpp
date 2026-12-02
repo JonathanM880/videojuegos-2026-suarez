@@ -42,6 +42,7 @@ bool TileMap::loadFromFile(const std::string& filePath,
     }
 
     m_grid.clear();
+    m_ringSubGrid.clear();
     outSpawns.cucarachas.clear();
     outSpawns.gargolas.clear();
     outSpawns.loboSegador.reset();
@@ -64,7 +65,7 @@ bool TileMap::loadFromFile(const std::string& filePath,
             float worldY = static_cast<float>(row) * m_tileSize;
 
             if (cell == 9) {
-                outSpawns.sapoSpawn = Engine::Vector2D(worldX + 8.0f, worldY + 8.0f);
+                outSpawns.sapoSpawn = Engine::Vector2D(worldX + 12.0f, worldY + 18.0f);
                 rowData.push_back(0);
             } else if (cell == 10) {
                 auto roach = std::make_unique<Cucaracha>(
@@ -115,7 +116,9 @@ bool TileMap::loadFromFile(const std::string& filePath,
             } else if (cell == 16) {
                 outSpawns.loboSegador = std::make_unique<LoboSegador>(Engine::Vector2D(worldX, worldY));
                 outSpawns.loboSegador->setTextures(wolfTex, gargoyleTex);
-                rowData.push_back(6);
+                rowData.push_back(0);
+            } else if (col >= 20) {
+                rowData.push_back(0);
             } else {
                 rowData.push_back(cell);
             }
@@ -129,7 +132,33 @@ bool TileMap::loadFromFile(const std::string& filePath,
         }
     }
 
+    buildRingSubGrid();
     return !m_grid.empty();
+}
+
+void TileMap::buildRingSubGrid() {
+    constexpr int RING_SUB_ROWS = 12;
+    constexpr int RING_SUB_COLS = 12;
+    m_ringOriginX = 1624.0f;
+    m_ringOriginY = 108.0f;
+    m_ringSubTileSize = 28.0f;
+
+    m_ringSubGrid.assign(RING_SUB_ROWS, std::vector<int>(RING_SUB_COLS, 6));
+    for (int r = 0; r < RING_SUB_ROWS; ++r) {
+        for (int c = 0; c < RING_SUB_COLS; ++c) {
+            bool topOrBottom = (r == 0 || r == RING_SUB_ROWS - 1);
+            bool leftOrRight = (c == 0 || c == RING_SUB_COLS - 1);
+            if (topOrBottom && leftOrRight) {
+                m_ringSubGrid[r][c] = 2;
+            } else if (topOrBottom) {
+                m_ringSubGrid[r][c] = 7;
+            } else if (leftOrRight) {
+                m_ringSubGrid[r][c] = 8;
+            } else {
+                m_ringSubGrid[r][c] = 6;
+            }
+        }
+    }
 }
 
 bool TileMap::isSolidTile(int tileId) const {
@@ -154,9 +183,26 @@ void TileMap::render(SDL_Renderer* renderer, const Engine::Camera2D& camera) con
                 SDL_Rect src{colIdx * m_scenCellW, 0, m_scenCellW, m_scenCellH};
                 SDL_RenderCopy(renderer, m_scenarioTex, &src, &dst);
             } else if (tileId == 17 && m_scenarioTex) {
-                // Estalactita invertida colgada del techo
                 SDL_Rect src{4 * m_scenCellW, 0, m_scenCellW, m_scenCellH};
                 SDL_RenderCopyEx(renderer, m_scenarioTex, &src, &dst, 0.0, nullptr, SDL_FLIP_VERTICAL);
+            }
+        }
+    }
+
+    for (size_t r = 0; r < m_ringSubGrid.size(); ++r) {
+        for (size_t c = 0; c < m_ringSubGrid[r].size(); ++c) {
+            int tileId = m_ringSubGrid[r][c];
+            if (tileId == 0) {
+                continue;
+            }
+
+            float worldX = m_ringOriginX + static_cast<float>(c) * m_ringSubTileSize;
+            float worldY = m_ringOriginY + static_cast<float>(r) * m_ringSubTileSize;
+            SDL_Rect dst = camera.worldToScreenRect(worldX, worldY, m_ringSubTileSize, m_ringSubTileSize);
+
+            if (tileId == 2 && m_scenarioTex) {
+                SDL_Rect src{1 * m_scenCellW, 0, m_scenCellW, m_scenCellH};
+                SDL_RenderCopy(renderer, m_scenarioTex, &src, &dst);
             } else if (tileId == 6 && m_ringTex) {
                 SDL_Rect src{0, 0, m_ringCellW, m_ringCellH};
                 SDL_RenderCopy(renderer, m_ringTex, &src, &dst);
@@ -202,6 +248,38 @@ void TileMap::resolveHorizontalCollisions(Engine::AABB& box,
             if (tileId == 4 && canBreakMagma) {
                 tileId = 0;
                 brokenMagmaCount++;
+                continue;
+            }
+
+            if (velocity.x > 0.0f) {
+                position.x = tileBox.left() - box.w;
+            } else if (velocity.x < 0.0f) {
+                position.x = tileBox.right();
+            } else {
+                float overlapLeft = box.right() - tileBox.left();
+                float overlapRight = tileBox.right() - box.left();
+                position.x += (overlapLeft < overlapRight) ? -overlapLeft : overlapRight;
+            }
+            box.x = position.x;
+            velocity.x = 0.0f;
+        }
+    }
+
+    for (size_t r = 0; r < m_ringSubGrid.size(); ++r) {
+        for (size_t c = 0; c < m_ringSubGrid[r].size(); ++c) {
+            int tileId = m_ringSubGrid[r][c];
+            if (!isSolidTile(tileId)) {
+                continue;
+            }
+
+            Engine::AABB tileBox(
+                m_ringOriginX + static_cast<float>(c) * m_ringSubTileSize,
+                m_ringOriginY + static_cast<float>(r) * m_ringSubTileSize,
+                m_ringSubTileSize,
+                m_ringSubTileSize
+            );
+
+            if (!box.intersects(tileBox)) {
                 continue;
             }
 
@@ -274,6 +352,44 @@ void TileMap::resolveVerticalCollisions(Engine::AABB& box,
             velocity.y = 0.0f;
         }
     }
+
+    for (size_t r = 0; r < m_ringSubGrid.size(); ++r) {
+        for (size_t c = 0; c < m_ringSubGrid[r].size(); ++c) {
+            int tileId = m_ringSubGrid[r][c];
+            if (!isSolidTile(tileId)) {
+                continue;
+            }
+
+            Engine::AABB tileBox(
+                m_ringOriginX + static_cast<float>(c) * m_ringSubTileSize,
+                m_ringOriginY + static_cast<float>(r) * m_ringSubTileSize,
+                m_ringSubTileSize,
+                m_ringSubTileSize
+            );
+
+            if (!box.intersects(tileBox)) {
+                continue;
+            }
+
+            if (velocity.y > 0.0f) {
+                position.y = tileBox.top() - box.h;
+                isGrounded = true;
+            } else if (velocity.y < 0.0f) {
+                position.y = tileBox.bottom();
+            } else {
+                float overlapTop = box.bottom() - tileBox.top();
+                float overlapBottom = tileBox.bottom() - box.top();
+                if (overlapTop < overlapBottom) {
+                    position.y = tileBox.top() - box.h;
+                    isGrounded = true;
+                } else {
+                    position.y = tileBox.bottom();
+                }
+            }
+            box.y = position.y;
+            velocity.y = 0.0f;
+        }
+    }
 }
 
 bool TileMap::overlapsSolidTile(const Engine::AABB& box, bool ignoreMagma) const {
@@ -302,6 +418,24 @@ bool TileMap::overlapsSolidTile(const Engine::AABB& box, bool ignoreMagma) const
             }
         }
     }
+
+    for (size_t r = 0; r < m_ringSubGrid.size(); ++r) {
+        for (size_t c = 0; c < m_ringSubGrid[r].size(); ++c) {
+            int tileId = m_ringSubGrid[r][c];
+            if (!isSolidTile(tileId)) {
+                continue;
+            }
+            Engine::AABB tileBox(
+                m_ringOriginX + static_cast<float>(c) * m_ringSubTileSize,
+                m_ringOriginY + static_cast<float>(r) * m_ringSubTileSize,
+                m_ringSubTileSize,
+                m_ringSubTileSize
+            );
+            if (box.intersects(tileBox)) {
+                return true;
+            }
+        }
+    }
     return false;
 }
 
@@ -315,7 +449,6 @@ bool TileMap::checkSpikeHazard(const Engine::AABB& box) const {
         for (int c = minCol; c <= maxCol; ++c) {
             int tileId = m_grid[static_cast<size_t>(r)][static_cast<size_t>(c)];
             if (tileId == 5) {
-                // Pinchos en el suelo
                 Engine::AABB spikeBox(
                     static_cast<float>(c) * m_tileSize + 10.0f,
                     static_cast<float>(r) * m_tileSize + 24.0f,
@@ -326,7 +459,6 @@ bool TileMap::checkSpikeHazard(const Engine::AABB& box) const {
                     return true;
                 }
             } else if (tileId == 17) {
-                // Estalactita invertida colgada del techo (cuelga 34 px -> deja 30 px libres abajo)
                 Engine::AABB stalactiteBox(
                     static_cast<float>(c) * m_tileSize + 10.0f,
                     static_cast<float>(r) * m_tileSize,
@@ -364,7 +496,25 @@ bool TileMap::checkProjectileCollision(const Engine::AABB& box) const {
             }
         }
     }
+
+    for (size_t r = 0; r < m_ringSubGrid.size(); ++r) {
+        for (size_t c = 0; c < m_ringSubGrid[r].size(); ++c) {
+            int tileId = m_ringSubGrid[r][c];
+            if (!isSolidTile(tileId)) {
+                continue;
+            }
+            Engine::AABB tileBox(
+                m_ringOriginX + static_cast<float>(c) * m_ringSubTileSize,
+                m_ringOriginY + static_cast<float>(r) * m_ringSubTileSize,
+                m_ringSubTileSize,
+                m_ringSubTileSize
+            );
+            if (box.intersects(tileBox)) {
+                return true;
+            }
+        }
+    }
     return false;
 }
 
-} // namespace Game
+}
