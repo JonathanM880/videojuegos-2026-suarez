@@ -65,10 +65,16 @@ public:
 
 private:
     bool isSolidTile(int tileId) const;
+    void buildRingSubGrid();
 
     float m_tileSize = 64.0f;
     float m_unitScale = 1.0f / 64.0f;
     std::vector<std::vector<int>> m_grid;
+
+    float m_ringOriginX = 1624.0f;
+    float m_ringOriginY = 108.0f;
+    float m_ringSubTileSize = 28.0f;
+    std::vector<std::vector<int>> m_ringSubGrid;
 
     SDL_Texture* m_scenarioTex = nullptr;
     SDL_Texture* m_ringTex = nullptr;
@@ -78,6 +84,6 @@ private:
     int m_ringCellH = 128;
 };
 
-} // namespace Game
+}
 
-#endif // GAME_TILEMAP_H
+#endif

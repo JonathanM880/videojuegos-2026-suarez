@@ -7,12 +7,14 @@ namespace Game {
 
 namespace {
 constexpr float MOVE_SPEED_NORMAL = 250.0f;
+constexpr float MOVE_SPEED_SMALL = 235.0f;
 constexpr float MOVE_SPEED_GIANT = 145.0f;
-constexpr float GRAVITY = 980.0f;
-constexpr float JUMP_IMPULSE = -545.0f;
-constexpr float BASE_WIDTH = 42.0f;
-constexpr float BASE_HEIGHT = 54.0f;
-} // namespace
+constexpr float GRAVITY = 1450.0f;
+constexpr float JUMP_IMPULSE = -645.0f;
+constexpr float JUMP_IMPULSE_SMALL = -510.0f;
+constexpr float BASE_WIDTH = 34.0f;
+constexpr float BASE_HEIGHT = 44.0f;
+}
 
 Sapo::Sapo(const Engine::Vector2D& spawnPos)
     : Entity(spawnPos, Engine::Vector2D(BASE_WIDTH, BASE_HEIGHT)) {
@@ -47,10 +49,9 @@ void Sapo::setTopDownMode(bool topDown) {
     m_topDownMode = topDown;
     m_velocity = Engine::Vector2D(0.0f, 0.0f);
     if (m_topDownMode) {
-        // Mucho mas pequeno exclusivamente en el ring final para ganar espacio de esquive
         m_scaleState = ScaleState::Normal;
-        setScale(0.46f);
-        m_visualScale = 0.46f;
+        setScale(0.76f);
+        m_visualScale = 0.76f;
         updateBeltHierarchy();
     }
 }
@@ -68,10 +69,10 @@ void Sapo::equipBelt() {
 
 float Sapo::getScaleFactorFor(ScaleState state) const {
     if (state == ScaleState::Small) {
-        return 0.48f;
+        return 0.44f;
     }
     if (state == ScaleState::Giant) {
-        return 1.55f;
+        return 1.85f;
     }
     return 1.0f;
 }
@@ -125,15 +126,23 @@ void Sapo::handleInput(const Uint8* keyState, bool qPressed, bool ePressed, floa
     } else {
         bool jumpKey = keyState[SDL_SCANCODE_W] || keyState[SDL_SCANCODE_UP] || keyState[SDL_SCANCODE_SPACE];
         if (jumpKey && m_isGrounded) {
-            m_velocity.y = JUMP_IMPULSE;
+            m_velocity.y = (m_scaleState == ScaleState::Small) ? JUMP_IMPULSE_SMALL : JUMP_IMPULSE;
             m_isGrounded = false;
+            m_animRow = 0;
+            m_animFrame = 0;
+            m_animTimer = 0.0f;
         }
     }
 
     Engine::Vector2D normDir = inputDir.normalized();
-    float activeSpeed = (m_scaleState == ScaleState::Giant) ? MOVE_SPEED_GIANT : MOVE_SPEED_NORMAL;
+    float activeSpeed = MOVE_SPEED_NORMAL;
+    if (m_scaleState == ScaleState::Giant) {
+        activeSpeed = MOVE_SPEED_GIANT;
+    } else if (m_scaleState == ScaleState::Small) {
+        activeSpeed = MOVE_SPEED_SMALL;
+    }
     if (m_topDownMode) {
-        activeSpeed = 215.0f;
+        activeSpeed = 205.0f;
     }
 
     if (m_topDownMode) {
@@ -186,12 +195,19 @@ void Sapo::update(float dt) {
         } else if (m_velocity.x > 1.0f) {
             m_facingLeft = false;
         }
-        m_animRow = (m_velocity.y < 0.0f) ? 0 : 1;
-        m_animColOffset = 0;
-        m_animTimer += dt;
-        if (m_animTimer >= 0.10f) {
-            m_animFrame = (m_animFrame + 1) % 3;
+        int targetRow = (m_velocity.y < 0.0f) ? 0 : 1;
+        if (m_animRow != targetRow) {
+            m_animRow = targetRow;
+            m_animFrame = 0;
             m_animTimer = 0.0f;
+        }
+        m_animColOffset = 0;
+        if (m_animFrame == 0) {
+            m_animTimer += dt;
+            if (m_animTimer >= 0.12f) {
+                m_animFrame = 1;
+                m_animTimer = 0.0f;
+            }
         }
         return;
     }
@@ -321,21 +337,28 @@ void Sapo::resetState(const Engine::Vector2D& spawnPos) {
 void Sapo::render(SDL_Renderer* renderer, const SDL_Rect& screenRect) {
     Uint8 alphaMod = (m_invulnerableTimer > 0.0f && m_hp > 0) ? 115 : 255;
 
-    SDL_Rect visualRect{
-        screenRect.x - static_cast<int>(screenRect.w * 0.24f),
-        screenRect.y - static_cast<int>(screenRect.h * 0.14f),
-        static_cast<int>(screenRect.w * 1.48f),
-        static_cast<int>(screenRect.h * 1.22f)
-    };
-
     if (m_useJumpSheet && m_jumpTexture) {
+        int drawW = static_cast<int>(screenRect.w * 1.62f);
+        int drawH = static_cast<int>(screenRect.h * 1.14f);
+        SDL_Rect jumpVisualRect{
+            screenRect.x + (screenRect.w - drawW) / 2,
+            screenRect.y,
+            drawW,
+            drawH
+        };
         SDL_SetTextureAlphaMod(m_jumpTexture, alphaMod);
-        int col = m_animFrame % 3;
+        int col = (m_animFrame == 0) ? 0 : 1;
         SDL_Rect src{col * m_jumpCellW, m_animRow * m_jumpCellH, m_jumpCellW, m_jumpCellH};
         SDL_RendererFlip flip = m_facingLeft ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE;
-        SDL_RenderCopyEx(renderer, m_jumpTexture, &src, &visualRect, 0.0, nullptr, flip);
+        SDL_RenderCopyEx(renderer, m_jumpTexture, &src, &jumpVisualRect, 0.0, nullptr, flip);
         SDL_SetTextureAlphaMod(m_jumpTexture, 255);
     } else if (m_moveTexture) {
+        SDL_Rect visualRect{
+            screenRect.x - static_cast<int>(screenRect.w * 0.22f),
+            screenRect.y - static_cast<int>(screenRect.h * 0.12f),
+            static_cast<int>(screenRect.w * 1.44f),
+            static_cast<int>(screenRect.h * 1.16f)
+        };
         SDL_SetTextureAlphaMod(m_moveTexture, alphaMod);
         int col = m_animColOffset + (m_animFrame % 4);
         SDL_Rect src{col * m_moveCellW, m_animRow * m_moveCellH, m_moveCellW, m_moveCellH};
@@ -388,4 +411,4 @@ void Sapo::renderWithCamera(SDL_Renderer* renderer, const Engine::Camera2D& came
     }
 }
 
-} // namespace Game
+}

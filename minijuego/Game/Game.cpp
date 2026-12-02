@@ -23,12 +23,33 @@ constexpr float FIXED_DT = MS_PER_UPDATE / 1000.0f;
 constexpr float RING_SURVIVAL_GOAL = 25.0f;
 constexpr float RING_ROACH_INTERVAL = 5.0f;
 
-// Limites interiores del ring CUADRADO 5x5 tiles (cols 25..29, rows 2..6 => 320x320 px exactos)
-constexpr float SQUARE_RING_MIN_X = 1600.0f;
-constexpr float SQUARE_RING_MAX_X = 1920.0f;
-constexpr float SQUARE_RING_MIN_Y = 128.0f;
-constexpr float SQUARE_RING_MAX_Y = 448.0f;
-} // namespace
+constexpr float SQUARE_RING_MIN_X = 1652.0f;
+constexpr float SQUARE_RING_MAX_X = 1932.0f;
+constexpr float SQUARE_RING_MIN_Y = 136.0f;
+constexpr float SQUARE_RING_MAX_Y = 416.0f;
+
+Engine::AABB makeCenteredBox(const Engine::AABB& box, float ratioX, float ratioY) {
+    float padX = box.w * ratioX;
+    float padY = box.h * ratioY;
+    return Engine::AABB(
+        box.x + padX,
+        box.y + padY,
+        std::max(4.0f, box.w - 2.0f * padX),
+        std::max(4.0f, box.h - 2.0f * padY)
+    );
+}
+
+Engine::AABB makeGroundedHurtBox(const Engine::AABB& box, float trimSideRatio, float trimTopRatio) {
+    float padX = box.w * trimSideRatio;
+    float padTop = box.h * trimTopRatio;
+    return Engine::AABB(
+        box.x + padX,
+        box.y + padTop,
+        std::max(4.0f, box.w - 2.0f * padX),
+        std::max(4.0f, box.h - padTop)
+    );
+}
+}
 
 Game::Game() = default;
 
@@ -155,13 +176,12 @@ void Game::enterRingArena() {
     m_statusBanner.clear();
     m_sapo->setTopDownMode(true);
 
-    // Sapo pequeno a la izquierda del ring cuadrado y Lobo grande a la derecha
-    Engine::Vector2D ringSpawn(1628.0f, 276.0f);
+    Engine::Vector2D ringSpawn(1684.0f, 260.0f);
     m_sapo->setPosition(ringSpawn);
     m_sapo->savePreviousState();
 
     if (m_spawns.loboSegador) {
-        m_spawns.loboSegador->resetBoss(Engine::Vector2D(1844.0f, 266.0f));
+        m_spawns.loboSegador->resetBoss(Engine::Vector2D(1856.0f, 250.0f));
         m_spawns.loboSegador->setArenaBounds(SQUARE_RING_MIN_X + 2.0f,
                                              SQUARE_RING_MIN_Y + 2.0f,
                                              SQUARE_RING_MAX_X - 2.0f,
@@ -177,18 +197,18 @@ void Game::enterRingArena() {
 
 void Game::spawnRingCockroach() {
     bool topCorner = (m_ringRoachSpawnCount % 2 == 0);
-    float spawnX = topCorner ? 1888.0f : 1608.0f;
-    float spawnY = topCorner ? 136.0f : 420.0f;
+    float spawnX = topCorner ? 1892.0f : 1660.0f;
+    float spawnY = topCorner ? 144.0f : 380.0f;
     Engine::Vector2D vel2D = topCorner ? Engine::Vector2D(-52.0f, 42.0f)
                                        : Engine::Vector2D(52.0f, -42.0f);
     m_ringRoachSpawnCount++;
 
     auto roach = std::make_unique<Cucaracha>(Engine::Vector2D(spawnX, spawnY), 100.0f);
     roach->setTexture(m_resources->getTexture("roach"));
-    roach->setArenaMode(SQUARE_RING_MIN_X + 3.0f,
-                        SQUARE_RING_MIN_Y + 3.0f,
-                        SQUARE_RING_MAX_X - 3.0f,
-                        SQUARE_RING_MAX_Y - 3.0f,
+    roach->setArenaMode(SQUARE_RING_MIN_X + 2.0f,
+                        SQUARE_RING_MIN_Y + 2.0f,
+                        SQUARE_RING_MAX_X - 2.0f,
+                        SQUARE_RING_MAX_Y - 2.0f,
                         vel2D);
     m_spawns.cucarachas.push_back(std::move(roach));
 
@@ -445,6 +465,8 @@ void Game::updateFixed(float dt) {
     }
 
     Engine::AABB currentSapoBox = m_sapo->getAABB();
+    Engine::AABB sapoHurtBox = makeGroundedHurtBox(currentSapoBox, 0.12f, 0.08f);
+
     for (auto& item : m_spawns.coleccionables) {
         if (!item->isActive()) {
             continue;
@@ -485,32 +507,40 @@ void Game::updateFixed(float dt) {
             continue;
         }
         roach->update(dt);
-        if (!roach->isDefeated() && currentSapoBox.intersects(roach->getAABB())) {
-            if (m_sapo->isGiant()) {
+        if (!roach->isDefeated()) {
+            Engine::AABB roachBox = roach->getAABB();
+            Engine::AABB roachHurtBox = makeGroundedHurtBox(roachBox, 0.14f, 0.22f);
+            if (m_sapo->isGiant() && currentSapoBox.intersects(roachBox)) {
                 roach->takeDamage(1);
                 m_sapo->addScore(150);
             } else if (!m_inRing) {
                 bool stompFromAbove = (m_sapo->getVelocity().y > 0.0f) &&
-                                      (currentSapoBox.bottom() <= roach->getAABB().top() + 22.0f);
+                                      (currentSapoBox.top() < roachBox.top()) &&
+                                      currentSapoBox.intersects(roachBox) &&
+                                      (currentSapoBox.bottom() <= roachBox.top() + roachBox.h * 0.40f);
                 if (stompFromAbove) {
                     roach->takeDamage(1);
                     m_sapo->bounceUp(-360.0f);
                     m_sapo->addScore(150);
-                } else {
+                } else if (sapoHurtBox.intersects(roachHurtBox)) {
                     m_sapo->takeDamage(1);
                 }
-            } else {
+            } else if (sapoHurtBox.intersects(roachHurtBox)) {
                 m_sapo->takeDamage(1);
             }
         }
     }
 
     if (!m_inRing) {
+        Engine::Vector2D gargoyleTarget = currentSapoBox.center();
+        if (m_sapo->getScaleState() == ScaleState::Small) {
+            gargoyleTarget.y -= 36.0f;
+        }
         for (auto& gargoyle : m_spawns.gargolas) {
             if (!gargoyle->isActive()) {
                 continue;
             }
-            gargoyle->updateAndShoot(dt, currentSapoBox.center(), m_projectiles);
+            gargoyle->updateAndShoot(dt, gargoyleTarget, m_projectiles);
         }
     }
 
@@ -525,7 +555,7 @@ void Game::updateFixed(float dt) {
         m_spawns.loboSegador->updateBossAI(dt, currentSapoBox.center(), m_projectiles);
 
         if (!m_spawns.loboSegador->isDefeated() &&
-            currentSapoBox.intersects(m_spawns.loboSegador->getAABB())) {
+            sapoHurtBox.intersects(makeCenteredBox(m_spawns.loboSegador->getAABB(), 0.18f, 0.18f))) {
             m_sapo->takeDamage(1);
         }
 
@@ -554,7 +584,7 @@ void Game::updateFixed(float dt) {
             continue;
         }
 
-        if (proj->isActive() && currentSapoBox.intersects(proj->getAABB())) {
+        if (proj->isActive() && sapoHurtBox.intersects(makeCenteredBox(proj->getAABB(), 0.25f, 0.25f))) {
             proj->setActive(false);
             m_sapo->takeDamage(1);
         }
@@ -798,7 +828,7 @@ void Game::renderInfoModalOverlay() {
 
         drawText("Has desbloqueado el control de escala dimensional:",
                  hudMd, SDL_Color{235, 235, 245, 255}, LOGICAL_WIDTH / 2, 248, true);
-        drawText("[Q] PEQUENO: Agachate para pasar bajo estalactitas del techo",
+        drawText("[Q] PEQUENO: Pasa bajo estalactitas y esquiva balas por arriba",
                  hudSm, SDL_Color{120, 235, 255, 255}, LOGICAL_WIDTH / 2, 286, true);
         drawText("[E] GIGANTE: Camina lento, destruye magma y aplasta cucarachas",
                  hudSm, SDL_Color{255, 180, 95, 255}, LOGICAL_WIDTH / 2, 316, true);
@@ -1026,4 +1056,4 @@ void Game::shutdown() {
     SDL_Quit();
 }
 
-} // namespace Game
+}
